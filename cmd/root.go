@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 
 	"github.com/majd/ipatool/v2/pkg/appstore"
@@ -18,9 +19,10 @@ const interactiveKey contextKey = "interactive"
 
 func rootCmd() *cobra.Command {
 	var (
-		verbose        bool
-		nonInteractive bool
-		format         OutputFormat
+		verbose         bool
+		nonInteractive  bool
+		passphraseStdin bool
+		format          OutputFormat
 	)
 
 	cmd := &cobra.Command{
@@ -29,10 +31,18 @@ func rootCmd() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Version:       version,
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if passphraseStdin {
+				data, err := io.ReadAll(cmd.InOrStdin())
+				if err != nil || len(data) == 0 {
+					return errors.New("could not read keychain passphrase from stdin")
+				}
+				keychainPassphrase = string(data)
+			}
 			ctx := context.WithValue(context.Background(), interactiveKey, !nonInteractive)
 			cmd.SetContext(ctx)
 			initWithCommand(cmd)
+			return nil
 		},
 	}
 
@@ -44,6 +54,9 @@ func rootCmd() *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&verbose, "verbose", false, "enables verbose logs")
 	cmd.PersistentFlags().BoolVarP(&nonInteractive, "non-interactive", "", false, "run in non-interactive session")
 	cmd.PersistentFlags().StringVar(&keychainPassphrase, "keychain-passphrase", "", "passphrase for unlocking keychain")
+
+	cmd.PersistentFlags().BoolVar(&passphraseStdin, "keychain-passphrase-stdin", false, "read the exact keychain passphrase from stdin until EOF (no trailing newline)")
+	cmd.MarkFlagsMutuallyExclusive("keychain-passphrase", "keychain-passphrase-stdin")
 
 	cmd.AddCommand(authCmd())
 	cmd.AddCommand(downloadCmd())
